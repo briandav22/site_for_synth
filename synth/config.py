@@ -24,6 +24,19 @@ DEFAULTS = {
     "IMAGE_DELAY": "8",
     # Where the site listens (Caddy sits in front of it).
     "LISTEN": "127.0.0.1:8080",
+    # The DNS server: it answers for one name only, on DNS_LISTEN (the VM's
+    # public address; setup.sh writes it) port DNS_PORT. Normally the answer is
+    # DNS_ANSWER (setup.sh writes the VM's address), at once. While slow, it
+    # waits DNS_DELAY seconds; from DNS_WRONG_AFTER minutes into a slow spell it
+    # answers at once again, but with DNS_WRONG.
+    "DNS_NAME": "track.snailmail.example",
+    "DNS_LISTEN": "",
+    "DNS_PORT": "53",
+    "DNS_ANSWER": "",
+    "DNS_WRONG": "203.0.113.66",
+    "DNS_DELAY": "1.2",
+    "DNS_WRONG_AFTER": "5",
+    "DNS_TTL": "30",
 }
 
 
@@ -75,6 +88,33 @@ def next_change(cfg, now=None):
             return t
         t += 60
     raise ValueError("the clock never changes")
+
+
+def minutes_into(cfg, now=None):
+    """Whole minutes since the current slow spell began, or None outside one.
+
+    With `synthctl slow on` outside the clock's spells, a spell is taken to
+    start every SLOW_FOR minutes on the hour, so a demo sees each part in turn.
+    """
+    every, at, length = schedule(cfg)
+    now = time.time() if now is None else now
+    minute = time.gmtime(now).tm_min
+    m = mode()
+    if m == "off":
+        return None
+    if in_window(cfg, now):
+        return (minute - at) % every
+    if m == "on":
+        return minute % length
+    return None
+
+
+def dns_phase(cfg, now=None):
+    """normal, slow (late answers) or wrong (a fast, wrong answer)."""
+    into = minutes_into(cfg, now)
+    if into is None:
+        return "normal"
+    return "wrong" if into >= int(cfg["DNS_WRONG_AFTER"]) else "slow"
 
 
 def window_text(cfg):

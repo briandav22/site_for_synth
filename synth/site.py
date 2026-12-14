@@ -60,6 +60,10 @@ def status(cfg, now=None):
             cfg["PING_DELAY"], cfg["PING_JITTER"], cfg["PING_LOSS"]),
         "web_when_slow": "/ waits %ss, /img/tracking-map.svg waits %ss" % (
             cfg["HTML_DELAY"], cfg["IMAGE_DELAY"]),
+        "dns_now": config.dns_phase(cfg, now),
+        "dns": "%s is %s; while slow, %ss late for %s minutes, then %s" % (
+            cfg["DNS_NAME"], cfg["DNS_ANSWER"] or "(not set)", cfg["DNS_DELAY"],
+            cfg["DNS_WRONG_AFTER"], cfg["DNS_WRONG"]),
     }
 
 
