@@ -1,0 +1,14 @@
+[Unit]
+Description=Slows ping replies on the slow-site clock
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/site_for_synth
+ExecStart=/usr/bin/python3 -m synth.shaper
+Restart=always
+RestartSec=2
+Environment=SYNTH_STATE=/var/lib/synth-site
+
+[Install]
+WantedBy=multi-user.target

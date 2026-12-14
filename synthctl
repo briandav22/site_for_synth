@@ -1,0 +1,3 @@
+#!/bin/sh
+# See the slow-site clock, or force slow on, off or back to auto.
+cd /opt/site_for_synth && SYNTH_STATE=/var/lib/synth-site exec /usr/bin/python3 -m synth.ctl "$@"

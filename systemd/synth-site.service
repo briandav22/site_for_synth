@@ -1,0 +1,16 @@
+[Unit]
+Description=Snail Mail Express, the slow test site (behind Caddy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/site_for_synth
+ExecStart=/usr/bin/python3 -m synth.site
+Restart=always
+RestartSec=2
+DynamicUser=yes
+ReadOnlyPaths=/opt/site_for_synth
+Environment=SYNTH_STATE=/var/lib/synth-site
+
+[Install]
+WantedBy=multi-user.target
