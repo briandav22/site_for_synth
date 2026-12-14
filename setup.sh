@@ -67,6 +67,19 @@ EOF
 else
   echo "   kept as it was"
 fi
+if ! grep -q '^DNS_LISTEN=' "$CONF"; then
+  cat >> "$CONF" <<EOF
+# The DNS server: one name, its answer, and while slow a late answer for
+# DNS_WRONG_AFTER minutes, then a fast wrong one. Restart synth-dns after a change.
+DNS_NAME=track.snailmail.example
+DNS_LISTEN=$IP
+DNS_ANSWER=$IP
+DNS_WRONG=203.0.113.66
+DNS_DELAY=1.2
+DNS_WRONG_AFTER=5
+EOF
+  echo "   DNS settings added"
+fi
 chmod 644 "$CONF"
 mkdir -p /var/lib/synth-site
 [ -f /var/lib/synth-site/mode ] || echo auto > /var/lib/synth-site/mode
@@ -92,10 +105,11 @@ EOF
 echo "== Services"
 install -m 644 "$DIR/systemd/synth-site.service" /etc/systemd/system/
 install -m 644 "$DIR/systemd/synth-shaper.service" /etc/systemd/system/
+install -m 644 "$DIR/systemd/synth-dns.service" /etc/systemd/system/
 ln -sf "$DIR/synthctl" /usr/local/bin/synthctl
 systemctl daemon-reload
-systemctl enable -q synth-site synth-shaper caddy
-systemctl restart synth-site synth-shaper
+systemctl enable -q synth-site synth-shaper synth-dns caddy
+systemctl restart synth-site synth-shaper synth-dns
 systemctl reload caddy 2>/dev/null || systemctl restart caddy
 
 echo "== Check"
@@ -110,6 +124,12 @@ if [ "$ok" != 0 ]; then
 fi
 echo "   site answers"
 systemctl is-active -q synth-shaper && echo "   ping shaper running" || echo "   ping shaper NOT running: journalctl -u synth-shaper -n 30" >&2
+sleep 1
+if (cd "$DIR" && python3 -m synth.ask "$IP" >/dev/null 2>&1); then
+  echo "   DNS answers"
+else
+  echo "   DNS didn't answer: journalctl -u synth-dns -n 30" >&2
+fi
 
 cat <<EOF
 
@@ -119,6 +139,7 @@ Done.
   Control      https://$NAME/health  never slow
   Instructor   https://$NAME/status  what the clock is doing
   Ping target  $IP
+  DNS          ask $IP for track.snailmail.example (A record)
 
   $(cd "$DIR" && python3 -c 'from synth import config; print(config.window_text(config.load()).capitalize())')
 

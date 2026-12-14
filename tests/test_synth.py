@@ -8,7 +8,9 @@ import unittest
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from synth import config, ctl, shaper, site
+import socket
+
+from synth import ask, config, ctl, dns, shaper, site
 
 
 def at(hh, mm, ss=0):
@@ -176,6 +178,91 @@ class CtlTest(Env):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(ctl.main(["slow", "maybe"]), 2)
         self.assertEqual(config.mode(), "on")
+
+
+class DnsPhaseTest(Env):
+    def test_normal_slow_then_wrong(self):
+        cfg = config.load()
+        self.assertEqual(config.dns_phase(cfg, at(10, 4, 59)), "normal")
+        self.assertEqual(config.dns_phase(cfg, at(10, 5)), "slow")
+        self.assertEqual(config.dns_phase(cfg, at(10, 9, 59)), "slow")
+        self.assertEqual(config.dns_phase(cfg, at(10, 10)), "wrong")
+        self.assertEqual(config.dns_phase(cfg, at(10, 14, 59)), "wrong")
+        self.assertEqual(config.dns_phase(cfg, at(10, 15)), "normal")
+        self.assertEqual(config.dns_phase(cfg, at(10, 40)), "wrong")
+
+    def test_override(self):
+        cfg = config.load()
+        config.set_mode("off")
+        self.assertEqual(config.dns_phase(cfg, at(10, 7)), "normal")
+        config.set_mode("on")
+        self.assertEqual(config.dns_phase(cfg, at(10, 22)), "slow")    # 22 % 10 = 2
+        self.assertEqual(config.dns_phase(cfg, at(10, 27)), "wrong")
+
+
+class DnsTest(Env):
+    def setUp(self):
+        super().setUp()
+        self.write_conf("DNS_LISTEN=127.0.0.1\nDNS_PORT=0\nDNS_ANSWER=198.51.100.7\nDNS_DELAY=0.3\n")
+        self.cfg = config.load()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.cfg["DNS_PORT"] = str(self.port)
+        import threading
+        self.stop = threading.Event()
+        self.phase = "normal"
+        self.thread = threading.Thread(target=dns.serve, args=(self.sock, self.cfg, self.stop, lambda: self.phase),
+                                       daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.stop.set()
+        self.thread.join(2)
+        self.sock.close()
+        super().tearDown()
+
+    def ask(self, name="track.snailmail.example"):
+        return ask.ask("127.0.0.1", name, self.port, timeout=2)
+
+    def test_normal_answer_is_fast(self):
+        took, rcode, addrs = self.ask()
+        self.assertEqual((rcode, addrs), (0, ["198.51.100.7"]))
+        self.assertLess(took, 0.25)
+
+    def test_case_and_trailing_dot(self):
+        self.assertEqual(self.ask("Track.SnailMail.Example.")[2], ["198.51.100.7"])
+
+    def test_other_names_refused(self):
+        took, rcode, addrs = self.ask("example.com")
+        self.assertEqual((rcode, addrs), (dns.REFUSED, []))
+
+    def test_slow_then_wrong(self):
+        self.phase = "slow"
+        took, rcode, addrs = self.ask()
+        self.assertGreaterEqual(took, 0.3)
+        self.assertEqual(addrs, ["198.51.100.7"])
+        self.phase = "wrong"
+        took, rcode, addrs = self.ask()
+        self.assertLess(took, 0.25)
+        self.assertEqual(addrs, ["203.0.113.66"])
+        self.phase = "slow"
+        took, rcode, addrs = self.ask("example.com")         # a refusal is never late
+        self.assertEqual(rcode, dns.REFUSED)
+        self.assertLess(took, 0.25)
+
+    def test_answer_shapes(self):
+        q = ask.query("track.snailmail.example", 77)
+        wrong = dns.answer(q, self.cfg, "wrong")
+        self.assertEqual(wrong[:2], b"\x00\x4d")
+        self.assertEqual(wrong[-4:], bytes([203, 0, 113, 66]))
+        aaaa = q[:-4] + b"\x00\x1c\x00\x01"
+        reply = dns.answer(aaaa, self.cfg, "normal")
+        self.assertEqual(reply[3] & 0x0F, dns.NOERROR)
+        self.assertEqual(reply[6:8], b"\x00\x00")          # no address for AAAA
+        self.assertIsNone(dns.answer(b"\x00\x01", self.cfg, "normal"))
+        self.assertIsNone(dns.answer(wrong, self.cfg, "normal"))   # a response, not a query
+        self.assertLessEqual(len(dns.answer(q, self.cfg, "normal")), len(q) + 16)
 
 
 if __name__ == "__main__":
